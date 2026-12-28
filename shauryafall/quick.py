@@ -79,8 +79,46 @@ NEXT = [(re.compile(_GO + rf"(?:{words})" + _END, re.I), site, url) for words, s
     ("subscriptions", "YouTube", "youtube.com/feed/subscriptions"),
     ("history|हिस्ट्री", "YouTube", "youtube.com/feed/history"),
 )]
-YES = re.compile(r"(?:yes|yes,? allow(?: it)?|allow(?: it| karo| kar do)?|haan(?: karo| kar do)?|हाँ|हां|(?:हाँ|हां) कर दो|अलाउ(?: करो| कर दो)?)[\s.!,।]*", re.I)
-NO = re.compile(r"(?:no|don'?t|cancel|nahi|mat karo|नहीं|मत करो)[\s.!,।]*", re.I)
+# Whole answers to "Shall I go ahead?", said once or strung together ("हाँ, करो").
+YES = re.compile(r"(?:(?:yes|yeah|yep|ok(?:ay)?|sure|go (?:ahead|for it)|do it|allow(?: it| karo| kar do)?|haan|kar ?do|karo|"
+                 r"हाँ|हां|ओके|कर दो|कर दे|करो|आगे बढ़ो|गो फॉर इट|अलाउ(?: करो| कर दो)?)[\s.!,।]*)+", re.I)
+NO = re.compile(r"(?:(?:no|don'?t(?: do it)?|cancel|nahi|mat karo|नहीं|नही|नो|मत करो|मत कर|रहने दो)[\s.!,।]*)+", re.I)
+
+
+_SOFT = re.compile(r"(?<!\w)(?:please|bro|ji|yaar|bhai|haan ji|भाई|यार|जी|प्लीज़?|इसको|इसे|ठीक है|theek hai|thik hai)(?![\w\u0900-\u097f])", re.I)
+_YES2 = re.compile(r"(?<!\w)(?:haa?|yup|हा|यस|येस|अलाव|allowed|कर दीजिए|kar de)(?![\w\u0900-\u097f])", re.I)
+_NEVER = re.compile(r"(?<!\w)(?:नहीं|नही|मत|don'?t|do not|nahi+n?|mat|never)(?![\w\u0900-\u097f])", re.I)
+
+
+def answer(text):
+    """The spoken answer to a permission question: True, False, or None when it was something else."""
+    text = " ".join(text.split())
+    if len(text.split()) > 6:
+        return None
+    if NO.fullmatch(text) or _NEVER.search(text):
+        return False                           # in doubt it is a no
+    if _SOFT.search(text) and not re.search(r"\w", _SOFT.sub(" ", text)):
+        return bool(re.search(r"ठीक है|theek hai|thik hai|जी|\bji\b", text, re.I)) or None
+    bare = " ".join(_YES2.sub("yes", _SOFT.sub(" ", text)).split()).strip(" ,.!?।")
+    return True if YES.fullmatch(bare) else None
+
+
+_MIC = re.compile(r"(?<!\w)(?:mic|mike|microphone|माइक|माईक|माइक्रोफोन|माइक्रोफ़ोन)(?![\w\u0900-\u097f])", re.I)
+_MIC_OFF = re.compile(r"(?<!\w)(?:off|close|mute|band|बंद|ऑफ|ऑफ़|म्यूट|क्लोज)(?![\w\u0900-\u097f])", re.I)
+_MIC_ON = re.compile(r"(?<!\w)(?:on|open|unmute|start|khol\w*|chalu|चालू|खोल|खोलो|खोलना|ऑन|ओपन|अनम्यूट)(?![\w\u0900-\u097f])", re.I)
+_MIC_REST = re.compile(r"(?<!\w)(?:turn|switch|your|the|my|please|hey|sky ?fall|now|again|back|apna|apni|wapas|ab|kar|karo|karle|lo|le|do|de|bhai|"
+                       r"स्काई ?फॉल|अपना|अपनी|वापस|अब|कर|करो|करले|लो|ले|दो|दे|भाई|प्लीज़?)(?![\w\u0900-\u097f])", re.I)
+
+
+def mic(text):
+    """"off" or "on" when the whole sentence only asks to close or open the microphone, else None."""
+    if not _MIC.search(text) or _NEVER.search(text):
+        return None
+    rest = _MIC.sub(" ", text)
+    for word, rx in (("off", _MIC_OFF), ("on", _MIC_ON)):
+        if rx.search(rest) and not re.search(r"\w", _MIC_REST.sub(" ", rx.sub(" ", rest))):
+            return word
+    return None
 
 
 def next_step(text, title):
@@ -123,14 +161,24 @@ def instant(text):
 # Said to the PC, most likely: something to do, a question, or something to remember.
 ORDER = re.compile(
     r"खोल|ओपन|चला|दबा|जाके|जाकर|जाओ|मैसेज|लिख|बोल|भेज|बता|दिखा|बंद|हटा|मिटा|सर्च|ढूं|ढूँ|स्क्रीन|कॉपी|पेस्ट|कॉल|लगा|कर ?दो|कर ?दे|करो|"
-    r"याद रख|नोट|क्या|कौन|कब|कहाँ|कहां|कितन|कैसे|क्यों|स्काई ?फॉल|"
+    r"याद रख|नोट|एनालाइज|अनालाइज|पढ़|चेक|कंपेयर|रिसर्च|क्या|कौन|कब|कहाँ|कहां|कितन|कैसे|क्यों|स्काई ?फॉल|"
     r"\b(?:open|close|launch|go to|click|press|scroll|play|pause|switch|minimi[sz]e|maximi[sz]e|search|find|show|tell|say|write|type|send|"
-    r"message|text|reply|call|copy|paste|delete|remove|make|create|turn|set|take|screenshot|remember|note|important|"
+    r"message|text|reply|call|copy|paste|delete|remove|make|create|turn|set|take|screenshot|remember|note|important|analy[sz]e|compare|read|check|research|"
     r"what|who|when|where|which|how|why|sky ?fall|khol\w*|kar ?do|karo|karde|bolo|bhej\w*|likh\w*|bata\w*|dikha\w*|band)\b", re.I)
 
 
 def order(text):
     return bool(ORDER.search(text))
+
+
+# Words that people hardly use except to have something done.
+PLAIN = re.compile(r"खोल|ओपन|दबा|मैसेज|भेज|सर्च|स्क्रीन|कॉपी|पेस्ट|ढूं|ढूँ|याद रख|नोट|बंद कर|कर ?दो|करो|स्काई ?फॉल|"
+                   r"\b(?:open|close|launch|click|scroll|search|screenshot|message|send|type|sky ?fall|khol\w*|kar ?do|karo|bhej\w*)\b", re.I)
+
+
+def surely(text):
+    """An order beyond much doubt, or short enough to be one. Used when the talk nearby has turned out not to be for the PC."""
+    return order(text) and (len(text.split()) <= 8 or bool(PLAIN.search(text)))
 
 
 # ---- cutting a sentence into finished parts while it is still being said
@@ -165,7 +213,8 @@ class Cutter:
                 k = i + 1
                 while MESSAGE.match(plain(words[i])) and k < same and re.match(r"कर|दो$|दे$|kar|do$|de$", plain(words[k])):
                     k += 1
-                limit = k if k > i + 1 else i
+                chat = MESSAGE.match(plain(words[i])) and i and plain(words[i - 1]) in ("को", "ko")
+                limit = k if k > i + 1 or chat else i      # "Asha को मैसेज" already says whose chat to open
                 break
         if self.sent and SAY.search(" ".join(words[:self.sent])):
             return ""
@@ -173,6 +222,8 @@ class Cutter:
         for i in range(self.sent + 1, limit + 1):
             done = END.match(plain(words[i - 1])) and not (i < len(words) and re.match(r"के$|कर$|दो$|दे$|do$", plain(words[i])))
             if words[i - 1] in ("के", "ke") and i > 1 and re.match(r"खोल|कर|जा|khol|kar|ja", plain(words[i - 2])):
+                done = True
+            if MESSAGE.match(plain(words[i - 1])) and i > 1 and plain(words[i - 2]) in ("को", "ko"):
                 done = True
             if done or (i < same and JOIN.match(plain(words[i]))):
                 cut = i
@@ -190,7 +241,51 @@ class Cutter:
                           key=lambda i: abs(i + 1 - k))
             k = near[0] + 1 if near else min(k, len(words))
         self.prev, self.sent, self.last = [], 0, ""
-        return " ".join(words[k:])
+        rest = words[k:]
+        if k and all(re.fullmatch(r"कर|करो|करना|दो|दे|kar|karo|do|de", plain(w)) for w in rest):
+            return ""                          # the tail of an order that was already handed over
+        return " ".join(rest)
+
+
+_REST = re.compile(r"\b(?:please|open|launch|go to|in|on|my|the|app|and|kholo|khol\w*|karo|kar|ke|do|de|zara)\b|"
+                   r"खोलकर|खोलके|खोलो|खोल|ओपन|करके|करो|कर|प्लीज़?|ज़रा|जरा|भाई|मेरा|को|के|दो|दे|में|और|चलाओ", re.I)
+
+
+def only_opens(text, opened):
+    """The words say nothing more than to open these names, so there is nothing left for the model to do."""
+    for name in opened:
+        if name in SITES:
+            text = re.sub(rf"(?<!\w)(?:{SITES[name][0]})(?!\w)", " ", text, flags=re.I)
+    return bool(opened) and not re.search(r"\w", _REST.sub(" ", text))
+
+
+def dashboard(text):
+    """True or False when the whole sentence turns the dashboard on or off, else None."""
+    m = re.fullmatch(r"(?:(?:please|sky ?fall|स्काई ?फॉल|my|the|अपना|मेरा)[ ,]+)*(?:(open|show|start|turn on|close|hide|stop|turn off) )?(?:my |the )?"
+                     r"(?:jarvis |जार्विस )?(?:dash ?board|डैश ?बोर्ड|(?:pc )?performance(?: tab)?|परफॉर्मेंस(?: टैब)?)(?: (?:mode|मोड))?"
+                     r"(?: (?:को )?(on|off|kholo|khol do|band karo|band kar do|dikhao|chalu karo|ऑन|ऑफ|ऑफ़|खोलो|खोल दो|खोल दे|दिखाओ|दिखा दो|चालू करो|चालू कर दो|बंद करो|बंद कर दो|बंद कर दे|हटाओ|हटा दो)"
+                     r"(?: (?:karo|kar do|करो|कर दो|कर दे))?)?[\s.!,।]*", text.strip(), re.I)
+    if not m or not (m[1] or m[2]):
+        return None
+    return not re.search(r"close|hide|stop|off|band|ऑफ|बंद|हटा", f"{m[1] or ''} {m[2] or ''}", re.I)
+
+
+def customize(text):
+    """True or False when the whole sentence turns Customize on or off, else None."""
+    m = re.fullmatch(r"(?:(?:please|hey|sky ?fall|स्काई ?फॉल|अपना|my|the)[ ,]+)*(?:(open|start|turn on|close|stop|turn off) )?(?:my |the )?"
+                     r"(?:custom(?:ize|ise|ization|isation)|कस्टमाइज़?|कस्टमाईज़?|कस्टमाइज़?ेशन)(?: (?:mode|section|option|मोड|सेक्शन|ऑप्शन))?"
+                     r"(?: (?:को |ko )?(on|off|kholo|khol do|chalu|band|ऑन|ऑफ|ऑफ़|खोलो|खोल दो|चालू|बंद)(?: (?:karo|kar do|करो|कर दो|कर दे))?)?[\s.!,।]*",
+                     text.strip(), re.I)
+    if not m or not (m[1] or m[2]):
+        return None
+    return not re.search(r"close|stop|off|band|ऑफ|बंद", f"{m[1] or ''} {m[2] or ''}", re.I)
+
+
+def cursors(text):
+    """"multi" or "single" when the whole sentence picks how many arrows work."""
+    m = re.fullmatch(r"(?:(?:use|turn on|switch to) )?(multi(?:ple)?|single|one|मल्टी(?:पल)?|सिंगल)[ -]?(?:cursors?|arrows?|कर्सर|एरो)"
+                     r"(?: (?:mode|on|मोड|ऑन|पे|पर))?(?: (?:karo|kar do|करो|कर दो))?[\s.!,।]*", text.strip(), re.I)
+    return m and ("multi" if re.match("multi|मल्टी", m[1], re.I) else "single")
 
 
 def target(name):

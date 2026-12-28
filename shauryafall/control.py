@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import mss
 from PIL import Image, ImageDraw
 
+from . import sight
 from .safety import norm_keys
 
 u32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -81,6 +82,9 @@ def default_browser():
     return re.match(r'"([^"]+)"|(\S+)', cmd).group(0).strip('"')
 
 
+BROWSERS = {"dia.exe", "chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe"}
+
+
 def site_name(url):
     """"snapchat" for https://www.snapchat.com or snapchat.com/web; "" for a particular page, which must really be opened."""
     m = re.match(r"(?:https?://)?(?:www\.|web\.)?([\w-]+)\.com(?:/web)?/?$", url, re.I)
@@ -119,10 +123,12 @@ class El:
     name: str
     rect: tuple
     password: bool
+    pic: object = None         # words read from the screenshot: how that spot looked
 
 
 class Control:
     MAX_EDGE = 1400
+    read_words = False         # True: words Windows does not report as controls are read from the screenshot
 
     def __init__(self, stop: threading.Event, front_only=lambda: False):
         self.stop, self.front_only = stop, front_only
@@ -188,6 +194,8 @@ class Control:
             u32.GetWindowRect(w.HWND(h), ctypes.byref(r))
         return r.left, r.top, r.right, r.bottom
 
+    opening = None             # the dashboard: told each name before it opens; may give another one
+
     def windows(self):
         out = []
 
@@ -234,6 +242,8 @@ class Control:
             if e.password:
                 l, t, r, b = e.rect
                 d.rectangle((l - mon["left"], t - mon["top"], r - mon["left"], b - mon["top"]), fill="black")
+        if self.read_words and h and not mine:
+            self._words(h, mon, img)
         self.scale = max(1.0, max(img.size) / self.MAX_EDGE)
         size = (round(img.width / self.scale), round(img.height / self.scale))
         img = img.resize(size, Image.LANCZOS)
@@ -248,8 +258,41 @@ class Control:
             cx, cy = self._to_img(*self._mid(e.rect))
             lines.append(f"{i} {e.kind} {e.name!r} ({cx},{cy})" + (" password, off limits" if e.password else ""))
         if not self.els:
-            lines.append("none reported; use x,y from the screenshot")
+            lines.append("none found" if self.read_words else "none reported; use x,y from the screenshot")
         return buf.getvalue(), "\n".join(lines)
+
+    def _words(self, h, mon, img):
+        """Text drawn on the front window that no control stands for, so there is something to click there too."""
+        l, t, r, b = self.frame(h)
+        l, t = max(0, l - mon["left"]), max(0, t - mon["top"])
+        r, b = min(img.width, r - mon["left"]), min(img.height, b - mon["top"])
+        if r - l < 40 or b - t < 20:
+            return
+        plain = lambda s: " ".join(re.findall(r"\w+", s.lower()))  # noqa: E731
+        known = [(e.rect, plain(e.name)) for e in self.els.values()]
+        n = 0
+        for text, (x1, y1, x2, y2) in sight.words(img.crop((l, t, r, b))):
+            box = (x1 + l, y1 + t, x2 + l, y2 + t)
+            rect = (box[0] + mon["left"], box[1] + mon["top"], box[2] + mon["left"], box[3] + mon["top"])
+            cx, cy = self._mid(rect)
+            if any(k[0] <= cx < k[2] and k[1] <= cy < k[3] and plain(text) in name for k, name in known):
+                continue
+            text = text[:80]
+            key = (h, "words", text, rect)
+            if key not in self.ids:
+                self.next_id += 1
+                self.ids[key] = f"w{self.next_id}"
+            self.els[self.ids[key]] = El(None, "words", text, rect, False, img.crop(box))
+            n += 1
+            if n >= sight.MOST:
+                break
+
+    def _still_there(self, el):
+        """The words were read from a picture, so look at that spot again before anything is clicked there."""
+        l, t, r, b = el.rect
+        with mss.mss() as s:
+            shot = s.grab({"left": l, "top": t, "width": r - l, "height": b - t})
+        return sight.same(el.pic, Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX"))
 
     def _read(self, h, mon):
         try:
@@ -309,6 +352,17 @@ class Control:
                 raise ControlError(f"No control {element}. Call look and use a fresh id.")
             if el.password:
                 raise ControlError("That is a password box. Ask the user to fill it in.")
+            if el.com is None:
+                if not self._still_there(el):
+                    raise ControlError("Something else is there now. Call look again.")
+                t = self.resolve(None, *self._to_img(*self._mid(el.rect)), guard=guard)
+                f = u32.GetForegroundWindow()
+                if f and t.exe != self.exe(f):
+                    raise ControlError("Another window covers that place. Call look again.")
+                if t.kind not in ("button", "link", "tab", "item", "menu item", "checkbox", "radio", "textbox"):
+                    t.com = None             # only the window behind the words answers there: this needs a real click
+                t.label = el.name if el.name in t.label else f"{el.name} {t.label}".strip()[:80]      # the safety check reads both
+                return t
             try:
                 r = el.com.CurrentBoundingRectangle
                 rect = (r.left, r.top, r.right, r.bottom)
@@ -592,6 +646,55 @@ class Control:
                 raise ControlError(f"Windows would not bring {t!r} to the front.")
         raise ControlError(f"No open window matches {name!r}.")
 
+    def peek(self, name):
+        """(title, picture, words) of an open window, without bringing it to the front."""
+        from PIL import Image
+        wins = self.windows()
+        h, title = next(((h, t) for h, t in wins if name.lower() in t.lower()), (None, ""))
+        if not h:
+            raise ControlError(f"No open window matches {name!r}. Open windows: " + "; ".join(t[:60] for _, t in wins[:20]))
+        if u32.IsIconic(h):
+            raise ControlError(f"{title!r} is minimized, so its content cannot be seen in the background. Tell the user, or open it if they want it live.")
+        r = w.RECT()
+        u32.GetWindowRect(h, ctypes.byref(r))
+        wide, high = r.right - r.left, r.bottom - r.top
+        g = ctypes.WinDLL("gdi32")
+        for fn in (g.CreateCompatibleDC, g.CreateCompatibleBitmap, g.SelectObject):
+            fn.restype = ctypes.c_void_p
+        hand = ctypes.c_void_p
+        user = ctypes.WinDLL("user32")
+        user.GetDC.restype = hand
+        dc = hand(user.GetDC(None))
+        mem = hand(g.CreateCompatibleDC(dc))
+        bmp = hand(g.CreateCompatibleBitmap(dc, wide, high))
+        old = hand(g.SelectObject(mem, bmp))
+        try:
+            user.PrintWindow(hand(h), mem, 2)
+            head = (ctypes.c_uint32 * 10)(40, wide, ctypes.c_uint32(-high).value, 1 | 32 << 16, 0)
+            raw = ctypes.create_string_buffer(wide * high * 4)
+            g.GetDIBits(mem, bmp, 0, high, raw, head, 0)
+        finally:
+            g.SelectObject(mem, old)
+            g.DeleteObject(bmp)
+            g.DeleteDC(mem)
+            user.ReleaseDC(None, dc)
+        img = Image.frombuffer("RGB", (wide, high), raw, "raw", "BGRX", 0, 1)
+        img.thumbnail((1400, 1400))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=70)
+        words, total = [], 0
+        try:
+            found = self.uia.ElementFromHandle(h).FindAll(4, self.uia.CreatePropertyCondition(30003, 50020))      # text
+            for i in range(min(found.Length, 400)):
+                if t := (found.GetElement(i).CurrentName or "").strip():
+                    words.append(t)
+                    total += len(t)
+                    if total > 6000:
+                        break
+        except Exception:
+            pass
+        return title, out.getvalue(), "\n".join(words)
+
     def _bring(self, h):
         if u32.IsIconic(h):
             u32.ShowWindow(h, 9)
@@ -609,6 +712,10 @@ class Control:
         site = site_name(name) or ("" if "." in name or ":" in name else name.strip())
         if not site:
             return None
+        mine = os.path.basename(default_browser()).lower()
+        if not site_name(name):                    # an app: its own window or none. Browser windows are left alone.
+            return next((t for h, t in wins if self.exe(h).lower() not in BROWSERS | {mine} and shows(t, site) and self._bring(h)), None)
+        wins = [(h, t) for h, t in wins if self.exe(h).lower() == mine]
         for h, t in wins:
             if shows(t, site) and self._bring(h):
                 return t
@@ -626,7 +733,6 @@ class Control:
 
     def _step_tabs(self, site, wins):
         """Some browsers (Dia) tell Windows about the showing tab only, so go through tabs 1 to 9 and read the title."""
-        browsers = {os.path.basename(default_browser()).lower(), "dia.exe", "chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"}
         seen = self.__dict__.setdefault("tabs", {})        # (window, number) -> title, from earlier looks
         open_now = {h for h, _ in wins}
         for (h, n), title in list(seen.items()):
@@ -638,9 +744,10 @@ class Control:
                     if shows(self.title(h), site):
                         return self.title(h)
                 del seen[h, n]                             # tabs have moved since: look again
-        for h, _ in wins:
-            if self.exe(h).lower() not in browsers or not self._bring(h):
+        for h, _ in wins[:1]:                      # one look, in the browser window used last
+            if not self._bring(h):
                 continue
+            before = None
             for n in range(1, 10):
                 self.check()
                 if u32.GetForegroundWindow() != h:      # never press keys into another window
@@ -648,6 +755,10 @@ class Control:
                 self.press(f"ctrl+{n}")
                 time.sleep(0.12)
                 seen[h, n] = self.title(h)
+                if seen[h, n] == before:             # there are no more tabs
+                    del seen[h, n]
+                    break
+                before = seen[h, n]
                 if shows(seen[h, n], site):
                     return seen[h, n]
         return None
@@ -691,6 +802,8 @@ class Control:
             self.apps = dict(l.split("\t", 1) for l in out.splitlines() if "\t" in l)
     def open(self, name):
         """Open a Start menu app or an http(s) address. Nothing else can be run. What is open already is only brought up."""
+        if self.opening:
+            name = self.opening(name) or name
         if got := self.reuse(name):
             return f"{got!r}, which was already open"
         if re.match(r"https?://\S+$", name, re.I):

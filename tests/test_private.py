@@ -139,6 +139,8 @@ def test_what_is_open_is_not_opened_again(monkeypatch):
     started = []
     monkeypatch.setattr(control.os, "startfile", started.append, raising=False)
     monkeypatch.setattr(c, "windows", lambda: [(5, "Snapchat")])
+    monkeypatch.setattr(c, "exe", lambda h: "dia.exe")
+    monkeypatch.setattr("shauryafall.control.default_browser", lambda: "C:/x/Dia.exe")
     monkeypatch.setattr(c, "_bring", lambda h: True)
     assert "already open" in c.open("https://www.snapchat.com") and not started
     monkeypatch.setattr(c, "windows", lambda: [])

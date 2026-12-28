@@ -42,6 +42,12 @@ class Fake:
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 
 
+def jpeg(w, h):
+    buf = io.BytesIO()
+    Pic.new("RGB", (w, h)).save(buf, "JPEG")
+    return buf.getvalue()
+
+
 def call(name, _id="c1", **args):
     return 200, {"content": None, "tool_calls": [
         {"id": _id, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
@@ -82,7 +88,7 @@ def rig():
         async def _run(fn, *a): return fn(*a)
     S.mcp, S.c = mcp, C
     b = NvidiaBrain(S, {}, lambda t: None, lambda *a: done.append(a), url=f.url, key="k")
-    b.waits = (0.05, 0.05)
+    b.waits, b.inline = (0.05, 0.05), True
 
     def wait(n=1, sec=8):
         end = time.time() + sec
@@ -164,14 +170,77 @@ def test_key_is_encrypted(tmp_path, monkeypatch):
     assert b"nvapi" not in (tmp_path / "k").read_bytes() and nvidia.load_key() == "nvapi-test-value"
 
 
-def test_works_from_names_while_pictures_are_refused(rig):
+def test_see_sends_one_picture_and_gives_a_place(rig):
     f, b, clicks, wait = rig
-    f.script = [call("click", what="a", element="e1"), (503, "content safety screening is temporarily unavailable"),
-                call("click", what="b", x=5), call("click", what="c", element="e2"), (200, {"content": "ok"})]
+    b.inline, b.srv.seen = False, jpeg(64, 40)
+    f.script = [call("click", what="by guess", x=5), call("see", what="the heart"),
+                (200, {"content": '{"found": true, "x": 30, "y": 20, "about": "a red heart"}'}),
+                call("click", what="heart", x=30, y=20), (200, {"content": "ok"})]
     b.send("go")
     assert wait()[0][1] == "ok"
-    assert clicks == ["e1", "e2"]                      # never by place while it cannot see
-    assert not any(isinstance(m["content"], list) for _, q in f.seen[2:] for m in q["messages"])
+    assert clicks == [""]                              # only the place that was seen, never a guessed one
+    with_picture = [i for i, (_, q) in enumerate(f.seen) if "image_url" in json.dumps(q["messages"])]
+    assert with_picture == [2]                         # sent once, not carried along
+
+
+def test_works_from_words_while_pictures_are_refused(rig):
+    f, b, clicks, wait = rig
+    b.inline, b.srv.seen = False, jpeg(64, 40)
+    f.script = [call("see", what="x"), (503, "content safety screening is temporarily unavailable"),
+                call("see", what="x"), call("click", what="c", element="e2"), (200, {"content": "ok"})]
+    b.send("go")
+    assert wait()[0][1] == "ok" and clicks == ["e2"] and len(f.seen) == 5      # the second look asks nobody
+
+
+def test_a_direct_order_is_never_ignored(rig):
+    f, b, clicks, wait = rig
+    f.script = [(200, {"content": "IGNORE"}), call("click", what="a", element="e1"), (200, {"content": "ok"}), (200, {"content": "IGNORE"})]
+    b.send("go")
+    assert wait()[0][1] == "ok" and clicks == ["e1"]
+    b.send(nvidia.HEARD + "a song")
+    assert wait(2)[1][1] == "IGNORE"
+
+
+def test_only_the_named_person_goes_along(rig, monkeypatch):
+    from shauryafall import private
+    monkeypatch.setattr(private, "load", lambda: {"rows": [
+        {"who": "Papa", "apps": {"WhatsApp": "Dad Home"}}, {"who": "Friend", "apps": {"Snapchat": "Zed"}}], "notes": "secret note"})
+    f, b, _, wait = rig
+    b.send("open notepad")
+    wait()
+    b.send("tell papa I am late")
+    wait(2)
+    one, two = (json.dumps(q["messages"]) for _, q in f.seen)
+    assert "Dad Home" not in one and "Dad Home" in two and not any(w in one + two for w in ("Zed", "secret note"))
+
+
+def test_claims_without_doing_are_sent_back(rig):
+    f, b, clicks, wait = rig
+    b.inline = False
+    f.script = [(200, {"content": "Crop was clicked."}), call("click", what="a", element="e1"), (200, {"content": "Crop is pressed."})]
+    b.send("press crop")
+    assert wait()[0][1] == "Crop is pressed." and clicks == ["e1"]
+    f.script = [(200, {"content": "IGNORE"})]
+    b.send(nvidia.HEARD + "a song")
+    wait(2)
+    assert [m["role"] for m in f.seen[-1][1]["messages"]] == ["system", "system", "user"]       # earlier talk is only a note
+
+
+def test_stuck_on_one_step(rig):
+    f, b, clicks, wait = rig
+    f.script = [call("click", what="a", element="bad")] * 9
+    b.send("go")
+    assert "stuck" in wait()[0][1] and len(clicks) == 3
+
+
+def test_the_other_model_helps_out(rig):
+    f, b, _, wait = rig
+    f.script = [(503, "busy"), (200, {"content": "ok"})]
+    b.send("go")
+    wait()
+    (_, one), (_, two) = f.seen
+    assert (one["model"], two["model"]) == (nvidia.MODEL, nvidia.BACKUP)
+    assert not one["chat_template_kwargs"]["enable_thinking"] and two["chat_template_kwargs"]["enable_thinking"]
 
 
 def many(*args):
@@ -187,6 +256,7 @@ def test_wrong_id_is_put_right():
     assert right_id(els, "e2", "Four") == ("e2", None)
     assert right_id(els, "e3", "Click the name box") == ("e3", None)
     assert right_id(els, "e4", "Unlabelled icon") == ("e4", None)
+    assert right_id(els, "Save", "press it") == ("e5", None) and right_id(els, "OK", "x") == ("OK", None)
     assert right_id(els, "e99", "Four") == ("e99", None)
     assert right_id(els, "e8", "OK") == ("e8", None)
     assert right_id(els, "e9", "Focus calculator display") == ("e9", None)

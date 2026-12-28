@@ -164,7 +164,7 @@ class Voice:
 
     def _split(self, blocks, emit, part=None):
         """Cut the microphone into pieces: at every short pause, and after LONGEST seconds even if
-        people keep talking. part gets the unfinished piece about every 0.75 s."""
+        people keep talking. part gets the unfinished piece about every 0.5 s."""
         from faster_whisper.vad import VadOptions, get_speech_timestamps
         opt = VadOptions(threshold=0.5, min_speech_duration_ms=160)
         buf, talking, ear, sent = np.zeros(0, "float32"), False, self.ear, 0
@@ -193,7 +193,7 @@ class Voice:
                 cut = quietest(buf, len(buf) - 3 * 16000)
                 emit(buf[:cut])
                 buf, sent = buf[cut:], 0
-            elif part and len(buf) - sent >= 12000:
+            elif part and len(buf) - sent >= 8000:
                 sent = len(buf)
                 part(buf)
         emit(None)

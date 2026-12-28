@@ -9,10 +9,11 @@ from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QLineE
 
 from .brain import find_claude
 from .codex import find_codex
+from .local import find_lms
 from .nvidia import KEY_PAGE, check_key, save_key
 from .ui import font, paint_logo
 
-PRIVACY = ("While it works, pictures of your main screen, button names and your words (as text) go to NVIDIA. "
+PRIVACY = ("While it works, the words on your main screen, now and then a picture of it, button names and your words (as text) go to NVIDIA. "
            "This is NVIDIA's free trial service, so close anything private first. "
            "Your voice recording stays on this PC. Press Esc twice to stop at any time.")
 
@@ -125,7 +126,9 @@ class Pick(QDialog):
         chatgpt = QPushButton("ChatGPT (my ChatGPT plan, through Codex)")
         chatgpt.setEnabled(bool(find_codex()))
         nvidia = QPushButton("NVIDIA (free API key)")
-        for button, name in ((claude, "claude"), (chatgpt, "chatgpt"), (nvidia, "nvidia")):
+        local = QPushButton("Local model (LM Studio, on this PC)")
+        local.setEnabled(bool(find_lms()))
+        for button, name in ((claude, "claude"), (chatgpt, "chatgpt"), (nvidia, "nvidia"), (local, "local")):
             button.setFont(font(14, True))
             button.setAutoDefault(False)
             button.clicked.connect(lambda _=0, n=name: self._pick(n))

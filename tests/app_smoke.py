@@ -41,10 +41,10 @@ app.voice.hearing = True
 n = app.box.count
 app._over("Thank you.")
 app._over("Stop.")
-app._over("Open YouTube")
+app._over("Open YouTube and play a song")
 app.run("Then open Notepad")
 spin()
-assert sent == [m.HEARD + "Open YouTube (already opened: youtube)", "Then open Notepad"], sent
+assert sent == [m.HEARD + "Open YouTube and play a song (already opened: youtube)", "Then open Notepad"], sent
 assert opened == ["youtube"], opened
 assert app.box.count == n + 1                      # overheard text is not shown yet
 app._finished(sent[0], "DONE", False, 1)
@@ -75,7 +75,11 @@ spin()
 assert app.server.chat is None and not app.chat_timer.isActive()   # one word ends it
 app._finished("x", "I could not find it.", True, 0)
 spin()
-assert app.pill.state == "error" and not app.box.isVisible()
+assert app.pill.text == "Should I refresh myself?" and not app.box.isVisible()      # offered after a failure
+did, app.brain.reset = [], lambda: did.append("reset")
+app._answer(True)
+spin()
+assert did == ["reset"] and app.pill.text.startswith("Refreshed"), (did, app.pill.text)
 n += 2
 app.s["show_chat"] = True
 app.pill.clicked.emit()
@@ -89,7 +93,7 @@ if app.engine == "claude":
     app._choose("effort", "xhigh")
     app._fill_menu()
     subs = {a.text(): a.menu() for a in app.menu.actions() if a.menu()}
-    assert list(subs) == ["Claude model: Opus 4.7", "Effort: Extra high"], list(subs)
+    assert list(subs) == ["Cursors: multi", "Claude model: Opus 4.7", "Effort: Extra high"], list(subs)
     assert app.pill.text == "Opus 4.7, extra high effort", app.pill.text
 app._finished(m.HEARD + "blah", "IGNORE", False, 0)
 spin()
@@ -98,10 +102,112 @@ app.brain.busy = True
 app._over("ruk jao")
 assert app.stop_flag.is_set() and app.pill.text == "Stopped"
 app.brain.busy = False
+app.stop_flag.clear()
+app.engine, app.s["model"] = "claude", "claude-opus-5-6"       # teams are Claude only
+import threading  # noqa: E402
+gate = threading.Event()
+
+
+class Fake:
+    def __init__(self, settings, show):
+        self.show, self.stopped = show, threading.Event()
+
+    def run(self, request):
+        self.show(1, "searching the web")
+        gate.wait(5)
+        return __import__("pathlib").Path("Deck.pptx")
+
+    def stop(self):
+        self.stopped.set()
+
+
+m.Team = Fake
+app.run("make a ppt on rivers")
+spin()
+assert len(app.crew) == len(m.WORKERS) and all(a.isVisible() for a in app.crew)
+assert app.crew[1].label == "Researcher 1 · searching the web"
+assert len({a.colour.name() for a in app.crew}) == len(app.crew)        # each its own colour
+app.crew[0].screen().grabWindow(0)
+gate.set()
+spin()
+assert not app.crew and app.pill.text == "Deck ready: Deck.pptx", app.pill.text
+gate.clear()
+app.run("research on oceans")
+team = app.team
+app._over("stop stop")
+spin()
+assert team.stopped.is_set() and not app.crew and app.team is None
+app.stop_flag.clear()
+gate.clear()
+
+
+class FakeSplit(Fake):
+    def __init__(self, settings, show, jobs):
+        super().__init__(settings, show)
+        self.crew = [(j["name"], c) for j, (_, c) in zip(jobs, m.WORKERS)]
+
+    def run(self, request):
+        super().run(request)
+        return "all parts"
+
+
+m.Split = FakeSplit
+app.s["model"] = "claude-opus-5-6"
+parts = [{"name": f"Part {i}", "task": "x"} for i in range(4)]
+got = app.split("compare", parts)                 # the way a running task asks for helpers
+spin()
+assert len(app.crew) == 4 and app.crew[1].label == "Part 1 · searching the web"
+gate.set()
+spin()
+assert got.result(1) == "all parts" and not app.crew
+gate.clear()
+app.s["cursors"] = "single"
+got = app.split("compare", parts)
+spin()
+assert len(app.crew) == 1
+app.halt()
+gate.set()
+spin()
+assert not app.crew and app.team is None
+app.stop_flag.clear()
+for words, yes in (("हाँ भाई, कर दो", True), ("नहीं मत करो", False)):       # permission by voice, with "only my voice" off
+    f = app.ask("Send it", "send a message", "")
+    spin()
+    assert app.asking
+    app._part(words)
+    app._over(words)
+    assert f.result(1) is yes and not app.asking
+before = list(sent)
+app._over("mic band kar lo")
+assert app.asleep and app.voice.hearing and not app.pill.on
+app._part("open YouTube and play a song")
+app._over("open YouTube and play a song")
+spin()
+assert sent == before and app.asleep              # asleep: nothing is acted on or sent
+app._over("open your mic")
+assert not app.asleep and app.pill.on
+app._over("play a song on my phone")
+spin()
+assert len(sent) == len(before) + 1
+m.customize.source = lambda: "here"
+wishes, app.custom.ask = [], lambda t: wishes.append(t)
+before = list(sent)
+app._over("customize on karo")
+assert app.customizing and "Customize is on. What should I change?" in app.pill.text
+app._part("make your arrow blue and open YouTube")
+app._over("make your arrow blue")
+spin()
+assert wishes == ["make your arrow blue"] and sent == before       # a wish, not an order for the PC
+app.s_custom.emit("other", "play a song")
+spin()
+assert sent[-1] == "play a song" and app.customizing
+app._over("कस्टमाइज बंद करो")
+assert not app.customizing
 app.pill.mic.emit()
 assert not app.voice.hearing and not app.pill.on
 spin(0.2)
 assert not app.arrow.isVisible()
 app.quit()
+
 print("PASS", flush=True)
 os._exit(0)

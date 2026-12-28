@@ -28,10 +28,9 @@ for state in (("idle",), ("listening",), ("thinking", "Open YouTube and find lo-
     pill.resize(round(pill.w), round(pill.h_))
     pill.render(p, QPoint(20, y))
     y += pill.height() + 14
-arrow.label, arrow.ring = "Open the Files tab", time.time() - 0.2
+arrow.ring = time.time() - 0.2
 arrow.resize(420, 280)
 arrow.pos_ = QPointF()
-arrow.trail.extend(QPointF(-7.0 * k, 3.5 * k) for k in range(13, -1, -1))
 arrow.render(p, QPoint(270, 150))
 pill.set("idle")
 pill.on = True

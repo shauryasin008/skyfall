@@ -30,6 +30,16 @@ def known(model):
     return model if any(model == i for i, _, _ in MODELS) else DEFAULT
 
 
+def strong(model):
+    """Good enough to lead several workers at once."""
+    return model.startswith(("claude-opus-", "claude-fable-"))
+
+
+def multi(settings):
+    """Work is split between many arrows: the user wants it and the model is a strong one."""
+    return settings.get("cursors", "multi") == "multi" and strong(settings.get("model", "claude-opus-5-6"))
+
+
 def model_name(model):
     return next(n for i, n, _ in MODELS if i == known(model))
 

@@ -8,7 +8,7 @@ HOME = Path.home() / ".shauryafall"
 FILE = HOME / "settings.json"
 DEFAULTS = {
     "consent": False,          # the user agreed that the screen goes to the engine below
-    "engine": None,            # "claude" or "nvidia"; None = ask on the first start
+    "engine": None,            # "claude", "chatgpt", "nvidia" or "local"; None = ask on the first start
     "settle_seconds": 1.0,     # the screen must be unchanged this long to count as settled
     "mode": "do",              # "do" acts, "show" only points
     "front_window_only": False,  # black out everything but the window in front
@@ -16,6 +16,9 @@ DEFAULTS = {
     "speak": False,          # replies are text; the menu can turn a voice on
     "model": DEFAULT,
     "effort": "low",           # how hard Claude thinks; low saves the most tokens
+    "local_model": None,       # LM Studio model key; None = the smallest that can see and use tools
+    "self_learn": True,        # look back at requests now and then and keep habits and misheard words
+    "cursors": "multi",        # "multi": many workers side by side with an arrow each; "single": one after the other
     "show_chat": True,         # False: the chat window never appears, not even on a click
     "only_me": False,          # the open microphone listens to the voice it learned and nobody else
     "whisper": "small",

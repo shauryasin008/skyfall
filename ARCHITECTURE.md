@@ -8,6 +8,8 @@
    after `max_steps` (60) actions or `max_seconds` (420).
 6. `frames.py` looks at the screen once a second during a task, in memory only, so a wait ends when the screen settles.
 7. `stats.py` keeps numbers about each task (never words or pictures). `python -m shauryafall.stats` prints them.
+8. `customize.py` changes Sky Fall itself: Claude edits a copy of the code, the copy is tested, built and started once, and `swap.py` puts it
+   in place. The old version is deleted once the new one runs; if it does not start, the old one comes back. The safety files are locked.
 
 ## Not built
 - Named screen states (loading, popup, error). The model reads these from the screenshot.

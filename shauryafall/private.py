@@ -68,6 +68,18 @@ def people():
     return "\n".join(out)
 
 
+def about(text):
+    """Only the people this request names, and how they are called in each app. For AIs that should not get the whole list."""
+    out = []
+    for r in load()["rows"]:
+        apps = {a: n.strip() for a, n in r.get("apps", {}).items() if n.strip()}
+        names = [r.get("who", ""), *(r.get("also") or "").split(","), *apps.values()]
+        named = any(re.search(rf"(?<!\w){re.escape(n.strip())}(?!\w)", text, re.I) for n in names if len(n.strip()) > 1)
+        if apps and (named or r.get("private") and re.search(LOVE, text, re.I)):
+            out.append(f"{r['who'].strip()} is called " + ", ".join(f'"{n}" on {a}' for a, n in apps.items()) + ".")
+    return " ".join(out)
+
+
 def everyone():
     """Every name the user gave, to help speech recognition. Stays in memory."""
     names = []

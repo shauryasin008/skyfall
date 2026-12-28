@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).parent
-WORK = Path(tempfile.gettempdir()) / "shauryafall-build"   # outside OneDrive, it is large
+WORK = Path(os.environ.get("FALL_BUILD") or Path(tempfile.gettempdir()) / "shauryafall-build")   # outside OneDrive, it is large
 APP = Path.home() / "SkyFall"
 NAME = "Sky Fall"
 
@@ -36,23 +36,28 @@ def icon(path):
 
 def main():
     if "--install-only" not in sys.argv:
-        WORK.mkdir(exist_ok=True)
+        WORK.mkdir(parents=True, exist_ok=True)
         icon(WORK / "icon.ico")
         subprocess.run([
             sys.executable, "-m", "PyInstaller", str(ROOT / "app.py"), "--name", NAME, "--windowed", "--noconfirm",
             "--log-level", "WARN", "--icon", str(WORK / "icon.ico"), "--paths", str(ROOT),
             "--distpath", str(WORK / "dist"), "--workpath", str(WORK / "work"), "--specpath", str(WORK),
             "--collect-data", "faster_whisper", "--collect-all", "kaldi_native_fbank", "--collect-binaries", "ctranslate2", "--copy-metadata", "mcp",
+            "--collect-all", "winrt",
             "--hidden-import", "PySide6.QtTextToSpeech", "--exclude-module", "tkinter"], check=True)
     built = WORK / "dist" / NAME
     print("built", built)
     if "--no-install" in sys.argv:
         return
-    if APP.exists():
+    if APP.exists() and any(APP.iterdir()):
         if not (APP / f"{NAME}.exe").exists():
             sys.exit(f"{APP} holds something else. Move it, then run this again.")
-        shutil.rmtree(APP)
-    shutil.copytree(built, APP)
+        for child in APP.iterdir():      # keep the folder itself: an app it opened may still be standing in it
+            shutil.rmtree(child) if child.is_dir() else child.unlink()
+    shutil.copytree(built, APP, dirs_exist_ok=True)
+    home = Path.home() / ".shauryafall"
+    home.mkdir(exist_ok=True)
+    (home / "source.txt").write_text(str(ROOT.resolve()), "utf-8")     # Customize changes this code
     env = {**os.environ, "FALL_EXE": str(APP / f"{NAME}.exe"), "FALL_NAME": NAME}
     subprocess.run(["powershell", "-NoProfile", "-Command",
                     "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell)."
